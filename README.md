@@ -10,7 +10,7 @@ A native Mac teleprompter that follows your voice using Apple's on-device speech
 2. Drag **LocalPrompt.app** into your **Applications** folder.
 3. Open LocalPrompt. Click **Start reading** and allow microphone access. Apple may download its English (US) speech model on first use.
 
-This release is **ad-hoc signed, not Developer ID signed or notarized by Apple**. If macOS blocks it because the developer cannot be verified, and you trust this download, try opening it once, then go to **System Settings → Privacy & Security → Open Anyway**. See [Apple's first-launch instructions](https://support.apple.com/en-us/102445). A managed Mac may restrict this option.
+From 0.6.2 the download is **signed with a Developer ID and notarized by Apple**, so it opens without a security warning. Releases 0.6.1 and earlier were ad-hoc signed: if macOS blocks one of those because the developer cannot be verified, try opening it once, then go to **System Settings → Privacy & Security → Open Anyway**. See [Apple's first-launch instructions](https://support.apple.com/en-us/102445).
 
 The release includes `SHA256SUMS.txt` to verify the ZIP with `shasum -a 256 -c SHA256SUMS.txt` from the folder containing both downloads. The archive contains only the app; saved scripts, preferences, audio, and speech model assets are not bundled.
 
