@@ -3,7 +3,7 @@
 #
 #   TEAM_ID=ABCDE12345 PROVISIONING_PROFILE=~/Downloads/LocalPrompt_MAS.provisionprofile \
 #       SAFARI_PROVISIONING_PROFILE=~/Downloads/LocalPrompt_Safari_MAS.provisionprofile \
-#       ./scripts/build-appstore.sh            # signed .pkg in dist/, ready for Transporter
+#       ./scripts/build-appstore.sh            # signed .pkg in dist/; scripts/upload-testflight.sh sends it
 #   ./scripts/build-appstore.sh --local-test   # ad-hoc signed, sandboxed copy to run on this Mac
 #
 # Optional: APP_SIGN_IDENTITY (default "Apple Distribution") and
@@ -35,6 +35,10 @@ fi
 VERSION="$(sed -n 's:.*<key>CFBundleShortVersionString</key><string>\([^<]*\)</string>.*:\1:p' scripts/build-app.sh)"
 BUILD_NUMBER="$(sed -n 's:.*<key>CFBundleVersion</key><string>\([^<]*\)</string>.*:\1:p' scripts/build-app.sh)"
 [[ -n "$VERSION" && -n "$BUILD_NUMBER" ]] || { echo "Could not read the version from scripts/build-app.sh" >&2; exit 1; }
+# App Store Connect refuses a build number it has seen before. A second upload
+# of the same release needs a higher one, such as STORE_BUILD_NUMBER=25.1.
+BUILD_NUMBER="${STORE_BUILD_NUMBER:-$BUILD_NUMBER}"
+[[ "$BUILD_NUMBER" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "Build number must be up to three dot-separated integers" >&2; exit 1; }
 
 BUILD_ARGS=(-c release
     --scratch-path "$PWD/.build/appstore.noindex"
@@ -114,15 +118,25 @@ swiftc -swift-version 5 -O -gnone -parse-as-library -application-extension \
     AppStore/SafariExtension/SafariWebExtensionHandler.swift Sources/SlidesBridgeKit/*.swift \
     -framework SafariServices \
     -Xlinker -e -Xlinker _NSExtensionMain -Xlinker -application_extension \
-    -o "$APPEX/Contents/MacOS/LocalPromptSafari"
+    -o "$APPEX/Contents/MacOS/LocalPrompt Slides"
 for file in protocol.js native-port.js content.js service-worker.js popup.html popup.js popup.css; do
     cp "BrowserExtension/$file" "$APPEX/Contents/Resources/$file"
 done
-# The "key" only pins the unpacked Chrome extension's ID; Safari has no use for it.
+# App Store validation requires icons in a Safari extension's manifest; they
+# come from the app icon. The "key" only pins the unpacked Chrome extension's
+# ID; Safari has no use for it.
+mkdir -p "$APPEX/Contents/Resources/images"
+for size in 48 64 96 128 256 512; do
+    sips -z "$size" "$size" .build/LocalPrompt.iconset/icon_512x512@2x.png \
+        --out "$APPEX/Contents/Resources/images/icon-$size.png" >/dev/null
+done
 python3 - BrowserExtension/manifest.json "$APPEX/Contents/Resources/manifest.json" <<'PY'
 import json, sys
 manifest = json.load(open(sys.argv[1]))
 manifest.pop("key", None)
+icons = {str(size): f"images/icon-{size}.png" for size in (48, 64, 96, 128, 256, 512)}
+manifest["icons"] = icons
+manifest.setdefault("action", {})["default_icon"] = icons
 json.dump(manifest, open(sys.argv[2], "w"), indent=2)
 PY
 SAFARI_ID="com.biblejustin.localprompt.safari"
@@ -134,7 +148,7 @@ cat > "$APPEX/Contents/Info.plist" <<PLIST
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleName</key><string>LocalPrompt Slides</string>
 <key>CFBundleDisplayName</key><string>LocalPrompt Slides</string>
-<key>CFBundleExecutable</key><string>LocalPromptSafari</string>
+<key>CFBundleExecutable</key><string>LocalPrompt Slides</string>
 <key>CFBundleIdentifier</key><string>$SAFARI_ID</string>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundlePackageType</key><string>XPC!</string>
@@ -160,7 +174,7 @@ cat > "$APPEX/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$APPEX/Contents/Info.plist" >/dev/null
 
-strip -S -x "$APP/Contents/MacOS/LocalPrompt" "$APP/Contents/MacOS/LocalPromptSlidesHost" "$APPEX/Contents/MacOS/LocalPromptSafari"
+strip -S -x "$APP/Contents/MacOS/LocalPrompt" "$APP/Contents/MacOS/LocalPromptSlidesHost" "$APPEX/Contents/MacOS/LocalPrompt Slides"
 
 ENTITLEMENTS="$OUT_ROOT/entitlements"
 mkdir -p "$ENTITLEMENTS"
@@ -202,4 +216,4 @@ fi
 mkdir -p dist
 PKG="dist/LocalPrompt-$VERSION-AppStore.pkg"
 productbuild --component "$APP" /Applications --sign "$INSTALLER_SIGN_IDENTITY" "$PKG"
-echo "Built $PKG. Upload it with Apple's Transporter app."
+echo "Built $PKG. Upload it with scripts/upload-testflight.sh (or Apple's Transporter app)."
