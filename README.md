@@ -131,7 +131,7 @@ node --test Tests/BrowserExtensionTests/*.test.mjs
 open "$HOME/Applications/LocalPrompt.app"
 ```
 
-The build script makes an ad-hoc signed app and installs it in `~/Applications/LocalPrompt.app`. Temporary bundles and recovery copies live in `.build` folders marked `.noindex`, keeping build copies out of app search. Reopen the installed app after updating. It is not notarized for distribution to other Macs.
+The build script installs the app in `~/Applications/LocalPrompt.app`. It signs with your Apple Development certificate when the keychain has one, with the hardened runtime and the entitlements in `Signing/LocalPrompt-DeveloperID.entitlements`, so macOS keeps Microphone and Automation permissions across rebuilds. Without one it signs ad-hoc. Temporary bundles and recovery copies live in `.build` folders marked `.noindex`, keeping build copies out of app search. Reopen the installed app after updating.
 
 To create the downloadable Apple silicon ZIP and checksum without installing another copy:
 
@@ -139,7 +139,7 @@ To create the downloadable Apple silicon ZIP and checksum without installing ano
 ./scripts/build-app.sh --package
 ```
 
-The files are written to `dist/`. Packaging strips debug symbols, checks for private machine paths, validates the bundle and extracted signature, and verifies the archive's exact file list. It does not include user data or register another app in macOS search.
+The files are written to `dist/`. Packaging signs with the keychain's Developer ID Application identity, submits the app for notarization, staples the ticket, and checks that Gatekeeper reports it as notarized. It needs a `notarytool` keychain profile, named `localprompt-notary` unless `NOTARY_PROFILE` says otherwise, created once with `xcrun notarytool store-credentials`. `ADHOC=1 ./scripts/build-app.sh --package` builds the older ad-hoc release instead. Packaging also strips debug symbols, checks for private machine paths, validates the bundle and extracted signature, and verifies the archive's exact file list. It does not include user data or register another app in macOS search.
 
 Core tests exercise partial transcript revisions, repeated phrases, omitted words, off-script speech, and manual seek. `scripts/SpeechCheck.swift` is an additional developer check for actual on-device recognition without microphone access. Compile it alongside `Sources/LocalPrompt/SpeechController.swift` and `Sources/LocalPrompt/AudioLevel.swift`, and provide a synthetic audio fixture matching its `expected` text.
 

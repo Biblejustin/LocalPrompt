@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Direct-download build (Developer ID, hardened runtime). Not sandboxed.
+     Every key maps to a feature; remove any key whose feature is removed. -->
+<plist version="1.0"><dict>
+<!-- Voice follow -->
+<key>com.apple.security.device.audio-input</key><true/>
+<!-- PowerPoint slide cues -->
+<key>com.apple.security.automation.apple-events</key><true/>
+</dict></plist>

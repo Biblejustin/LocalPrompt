@@ -55,13 +55,56 @@ if [[ "$MODE" == "--package" ]]; then
     strip -S -x "$APP/Contents/MacOS/LocalPrompt"
     strip -S -x "$APP/Contents/MacOS/LocalPromptSlidesHost"
 fi
-codesign --force --sign - "$APP/Contents/MacOS/LocalPromptSlidesHost"
-codesign --force --sign - "$APP"
+# Signing. --package needs a Developer ID Application identity and notarizes
+# through the notarytool keychain profile NOTARY_PROFILE (default
+# "localprompt-notary"). Local installs use Apple Development when present, so
+# macOS keeps Microphone and Automation grants across rebuilds; else ad-hoc.
+# ADHOC=1 forces the old ad-hoc build for either mode.
+ENTITLEMENTS="$PWD/Signing/LocalPrompt-DeveloperID.entitlements"
+NOTARY_PROFILE="${NOTARY_PROFILE:-localprompt-notary}"
+find_identity() {
+    security find-identity -v -p codesigning | sed -n "s/.*\"\\($1: [^\"]*\\)\".*/\\1/p" | head -n 1
+}
+if [[ "${ADHOC:-0}" == "1" ]]; then
+    SIGN_IDENTITY="-"
+elif [[ "$MODE" == "--package" ]]; then
+    SIGN_IDENTITY="${SIGN_IDENTITY:-$(find_identity "Developer ID Application")}"
+    [[ -n "$SIGN_IDENTITY" ]] || { echo "No Developer ID Application identity in the keychain (ADHOC=1 builds the unsigned release)" >&2; exit 1; }
+    xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 \
+        || { echo "No working notarytool profile \"$NOTARY_PROFILE\"; create it with xcrun notarytool store-credentials" >&2; exit 1; }
+else
+    SIGN_IDENTITY="${SIGN_IDENTITY:-$(find_identity "Apple Development")}"
+    SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+fi
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+    codesign --force --sign - "$APP/Contents/MacOS/LocalPromptSlidesHost"
+    codesign --force --sign - "$APP"
+else
+    echo "Signing with: $SIGN_IDENTITY"
+    codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$APP/Contents/MacOS/LocalPromptSlidesHost"
+    codesign --force --timestamp --options runtime --entitlements "$ENTITLEMENTS" --sign "$SIGN_IDENTITY" "$APP"
+fi
 codesign --verify --deep --strict "$APP"
+NOTARIZED=0
+if [[ "$MODE" == "--package" && "$SIGN_IDENTITY" != "-" ]]; then
+    NOTARY_ZIP="$STAGING_ROOT/notarize.zip"
+    /usr/bin/ditto -c -k --keepParent --norsrc --noextattr --noacl "$APP" "$NOTARY_ZIP"
+    xcrun notarytool submit "$NOTARY_ZIP" --keychain-profile "$NOTARY_PROFILE" --wait --timeout 30m \
+        | tee "$STAGING_ROOT/notary.log"
+    grep -q "status: Accepted" "$STAGING_ROOT/notary.log" \
+        || { echo "Notarization was not accepted; see xcrun notarytool log <id> --keychain-profile $NOTARY_PROFILE" >&2; exit 1; }
+    rm -f "$NOTARY_ZIP"
+    xcrun stapler staple "$APP"
+    xcrun stapler validate "$APP"
+    spctl --assess --type execute --verbose=2 "$APP" 2>&1 | tee "$STAGING_ROOT/spctl.log"
+    grep -q "source=Notarized Developer ID" "$STAGING_ROOT/spctl.log" \
+        || { echo "Gatekeeper does not accept the stapled app" >&2; exit 1; }
+    NOTARIZED=1
+fi
 if [[ "$MODE" == "--package" ]]; then
     # Verify the exact public payload before creating an archive. No user
     # preferences, development artifacts, or filesystem metadata are included.
-    python3 - "$APP" "$PWD" <<'PY'
+    python3 - "$APP" "$PWD" "$NOTARIZED" <<'PY'
 from pathlib import Path
 import hashlib
 import os
@@ -81,6 +124,10 @@ allowed = {
     'Contents/Resources/LocalPrompt.icns',
     'Contents/_CodeSignature/CodeResources',
 }
+notarized = sys.argv[3] == '1'
+if notarized:
+    # stapler writes the notarization ticket here.
+    allowed.add('Contents/CodeResources')
 allowed.update(f'Contents/Resources/BraveExtension/{name}' for name in [
     'manifest.json', 'protocol.js', 'native-port.js', 'content.js', 'service-worker.js',
     'popup.html', 'popup.js', 'popup.css',
@@ -139,7 +186,11 @@ checksum.replace(output / 'SHA256SUMS.txt')
 print(f'Release archive: {output / archive_name}')
 print(f'SHA256: {digest}')
 print('Verified: arm64, macOS 26.0+, app and helper signatures, exact app/extension payload, no private machine paths.')
-print('Not Developer ID signed or notarized; macOS Gatekeeper may require user approval.')
+if notarized:
+    subprocess.run(['xcrun', 'stapler', 'validate', str(restored)], check=True)
+    print('Developer ID signed, notarized and stapled; the extracted copy keeps its ticket.')
+else:
+    print('Not Developer ID signed or notarized; macOS Gatekeeper may require user approval.')
 PY
     exit 0
 fi
